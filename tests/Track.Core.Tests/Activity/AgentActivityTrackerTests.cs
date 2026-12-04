@@ -21,23 +21,32 @@ public class AgentActivityTrackerTests
         _tracker.Working(T0 + after, writes ?? NoWrites, _ => processAlive);
 
     [Fact]
-    public void A_copilot_conversation_without_a_prompt_does_not_use_its_days_old_creation_as_task_time()
+    public void A_copilot_conversation_only_opened_in_the_app_is_not_working()
     {
         Apply(ActivityKind.SessionStart, TimeSpan.FromDays(-3), Tool.Copilot);
-        Apply(ActivityKind.ModelSeen, TimeSpan.Zero, Tool.Copilot, model: "gpt-6.1-sol");
-        var writes = new Dictionary<(Tool, string), DateTimeOffset> { [(Tool.Copilot, "s")] = T0 };
+        Apply(ActivityKind.TurnStart, TimeSpan.FromDays(-3), Tool.Copilot);
+        Apply(ActivityKind.TurnEnd, TimeSpan.FromDays(-3).Add(TimeSpan.FromMinutes(5)), Tool.Copilot);
+        Apply(ActivityKind.SessionEnd, TimeSpan.FromMinutes(-10), Tool.Copilot);
+        Apply(ActivityKind.SessionStart, TimeSpan.Zero, Tool.Copilot); // session.resume: the chat was opened
+        var writes = new Dictionary<(Tool, string), DateTimeOffset> { [(Tool.Copilot, "s")] = T0.AddSeconds(30) };
 
-        var agent = Assert.Single(WorkingAt(TimeSpan.FromSeconds(10), writes: writes));
+        Assert.Empty(WorkingAt(TimeSpan.FromSeconds(40), writes: writes));
 
-        Assert.Equal(T0, agent.TurnStartedUtc);
-        Assert.Equal(T0.AddDays(-3), agent.SessionStartedUtc);
-
-        writes[(Tool.Copilot, "s")] = T0.AddSeconds(15);
-        Assert.Equal(T0, Assert.Single(WorkingAt(TimeSpan.FromSeconds(20), writes: writes)).TurnStartedUtc);
-        Assert.Empty(WorkingAt(TimeSpan.FromMinutes(5), writes: writes));
-        writes[(Tool.Copilot, "s")] = T0.AddMinutes(6);
-        Assert.Equal(T0.AddMinutes(6), Assert.Single(WorkingAt(TimeSpan.FromMinutes(6), writes: writes)).TurnStartedUtc);
+        Apply(ActivityKind.TurnStart, TimeSpan.FromMinutes(1), Tool.Copilot);
+        writes[(Tool.Copilot, "s")] = T0.AddMinutes(1);
+        Assert.Equal(T0.AddMinutes(1), Assert.Single(WorkingAt(TimeSpan.FromMinutes(2), writes: writes)).TurnStartedUtc);
     }
+
+    [Fact]
+    public void A_new_copilot_chat_without_a_prompt_is_not_working()
+    {
+        Apply(ActivityKind.SessionStart, TimeSpan.Zero, Tool.Copilot);
+        var writes = new Dictionary<(Tool, string), DateTimeOffset> { [(Tool.Copilot, "s")] = T0.AddSeconds(5) };
+
+        Assert.Empty(WorkingAt(TimeSpan.FromSeconds(10), writes: writes));
+    }
+
+
     [Fact]
     public void A_prompt_starts_work_and_the_end_stops_it()
     {
@@ -291,13 +300,13 @@ public class AgentActivityTrackerTests
     }
 
     [Fact]
-    public void Copilot_writing_well_after_a_step_end_is_still_on_the_same_task()
+    public void Copilot_writing_after_its_last_step_end_without_a_new_step_is_not_working()
     {
         Apply(ActivityKind.TurnStart, TimeSpan.Zero, Tool.Copilot, "p");
         Apply(ActivityKind.StepEnd, TimeSpan.FromMinutes(1), Tool.Copilot, "p");
 
-        Assert.Empty(WorkingAt(TimeSpan.FromMinutes(2), writes: new() { [(Tool.Copilot, "p")] = T0.AddMinutes(1).AddSeconds(5) }));
-        Assert.Equal(T0, Assert.Single(WorkingAt(TimeSpan.FromMinutes(2), writes: new() { [(Tool.Copilot, "p")] = T0.AddMinutes(1).AddSeconds(30) })).TurnStartedUtc);
+        // Hooks and usage checkpoints follow the last step; a real next step writes assistant.turn_start first.
+        Assert.Empty(WorkingAt(TimeSpan.FromMinutes(2), writes: new() { [(Tool.Copilot, "p")] = T0.AddMinutes(1).AddSeconds(30) }));
     }
 
     [Fact]

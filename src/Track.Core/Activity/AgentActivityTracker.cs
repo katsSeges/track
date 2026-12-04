@@ -54,6 +54,9 @@ public sealed record SubAgentActivity(
 /// written (within <see cref="LiveStatusDetector.ActiveWindow"/>) more than <see cref="EndSettle"/> after its last
 /// end marker is working too. That covers work the markers miss, e.g. a Stop hook sending Claude back to work
 /// (a meta prompt plus a <c>stop_hook_summary</c>, found 2026-11-18), or a session whose prompt was never seen.
+/// Copilot is the exception: it marks every step (<c>user.message</c>, <c>assistant.turn_start</c>), and its desktop
+/// app writes <c>session.resume</c>, warnings and hooks to a log merely opened or closed in the app, so for Copilot
+/// only the markers count.
 /// </para>
 /// </summary>
 public sealed class AgentActivityTracker
@@ -105,7 +108,6 @@ public sealed class AgentActivityTracker
                 s.Working = true;
                 s.Waiting = false;
                 s.PendingEnd = null;
-                s.UnmarkedStart = null;
                 break;
             case ActivityKind.WaitStart:
                 s.Working = false;
@@ -127,7 +129,6 @@ public sealed class AgentActivityTracker
                 s.Waiting = false;
                 s.PendingEnd = null;
                 s.LastEnd = e.At;
-                s.UnmarkedStart = null;
                 break;
             case ActivityKind.ModelSeen:
                 s.Model = e.Model;
@@ -210,20 +211,14 @@ public sealed class AgentActivityTracker
                 var start = session.TurnStart == default ? subs.Min(x => x.StartedUtc) : session.TurnStart;
                 result.Add(Activity(key, session, start, session.LastEnd ?? start, subs));
             }
-            else if (StillWritten(session, now, written))
+            else if (key.Item1 != Tool.Copilot && StillWritten(session, now, written))
             {
-                // A long-lived Copilot Project may write without a prompt. Only observed work is known,
-                // not all the time since it was created (or since an old task ended).
-                var start = key.Item1 == Tool.Copilot && !session.Working
-                    ? session.UnmarkedStart ??= written!.Value
-                    : session.Working ? session.TurnStart : session.LastEnd ?? session.SessionStart;
-                result.Add(Activity(key, session, start, null, subs));
+                result.Add(Activity(key, session, session.LastEnd ?? session.SessionStart, null, subs));
             }
             else
             {
                 // Not shown: its finished sub-agents leave with it.
                 session.Subs.Where(p => p.Value.End is not null).Select(p => p.Key).ToList().ForEach(k => session.Subs.Remove(k));
-                session.UnmarkedStart = null;
             }
         }
 
@@ -342,9 +337,6 @@ public sealed class AgentActivityTracker
         public DateTimeOffset? PendingEnd { get; set; }
 
         public DateTimeOffset? LastEnd { get; set; }
-
-        public DateTimeOffset? UnmarkedStart { get; set; }
-
         public bool Working { get; set; }
 
         public bool Waiting { get; set; }
