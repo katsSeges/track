@@ -47,17 +47,18 @@ To release:
    (`cd npm; npm version <version> --no-git-tag-version`). Packaging and npm tests reject mismatches,
    including a release tag that does not match.
 2. Add `docs/release-notes/v<version>.md`.
-3. Push, wait for CI, then push a matching tag: `git tag v1.2.3; git push origin v1.2.3`.
+3. Merge or push to `main`. No manual tag is needed.
 
-`.github/workflows/release.yml` then builds, tests, installs Inno Setup, runs `scripts\package.ps1 -RequireInstaller`,
-runs the installer test, attests the files and publishes the ZIP, the Setup EXE and a `.sha256` for each. Neither needs .NET installed.
+On every push to `main`, `.github/workflows/release.yml` reads the version. If `v<version>` is already released on
+GitHub and npm, the run succeeds without doing anything. Otherwise it builds, tests, installs Inno Setup, runs
+`scripts\package.ps1 -RequireInstaller`, runs the installer test, attests the files, creates tag `v<version>` on the
+pushed commit and publishes the ZIP, the Setup EXE and a `.sha256` for each. Neither needs .NET installed.
 After the GitHub release exists, the same job publishes `track-tray` with npm provenance using OIDC
-trusted publishing. npm authentication/publishing failures fail the job visibly; the already-created
-GitHub release is not rolled back. Do not rerun the entire job blindly: `gh release create` refuses an
-existing release, and npm versions are immutable. After correcting publisher settings, a maintainer can
-publish the exact tagged `npm` directory manually with `npm publish --provenance --access public` in an
-authorized GitHub Actions OIDC context, or `npm publish --access public` with interactive npm login locally.
-CI (`ci.yml`) runs the same packaging and installer test on every push and pull request, so a tag never meets them first.
+trusted publishing. Pushing a matching `v*.*.*` tag by hand still works. Runs are serialized (`concurrency: release`).
+If a run fails after the GitHub release, rerun it (or push again): it sees the release and only publishes the missing
+npm version. A `v<version>` tag on another commit without a release fails the run; bump the version instead.
+Because npm versions are immutable, every release needs a new version.
+CI (`ci.yml`) runs the same packaging and installer test on every push and pull request, so a pull request meets them before `main` releases it.
 Both install a pinned Inno Setup with `scripts\installer\Install-InnoSetup.ps1` (SHA-256 and signature checked).
 
 Package locally:
@@ -140,7 +141,7 @@ this repository has no license; this change does not grant an open-source licens
    Install Node.js 24 LTS (npm trusted publishing requires Node >=22.14 and npm >=11.5.1).
 2. Verify you own/can claim the public name `track-tray` (availability can change). Review the files
    with `cd npm; npm pack --dry-run`, then `npm login`.
-3. Before the next release tag, bootstrap the current `1.4.1` launcher with
+3. Before the next release, bootstrap the current `1.4.1` launcher with
    `npm publish --access public` from `npm/`, completing the interactive 2FA/browser challenge.
    This is a real manual publish: **do not run it until you intend to publish**. It downloads the
    existing v1.4.1 binary, which does not yet include the new in-app update checks. Those arrive
@@ -149,14 +150,14 @@ this repository has no license; this change does not grant an open-source licens
    **GitHub Actions**, and enter owner **katsSeges**, repository **track**, workflow filename
    **release.yml** (filename only), environment **blank**. Enable direct **npm publish** in
    allowed actions (stage-only permission is not enough). Save.
-5. Publish the next new matching app/npm version and tag through the normal release process.
+5. Publish the next new matching app/npm version through the normal release process (push to `main`).
    A new trusted-publisher configuration must complete its first successful publish within two days;
    recreate an expired configuration if necessary. After successful OIDC publishing, restrict token
    publishing in npm package settings. No `NPM_TOKEN` or `NODE_AUTH_TOKEN` secret is required.
 
 The release workflow uses Node 24, disables package-manager caching, requests `id-token: write`,
-and calls `npm publish --provenance --access public` only after `gh release create` succeeds.
-It intentionally does not skip existing versions or swallow npm errors.
+and calls `npm publish --provenance --access public` only after the GitHub release exists.
+It skips a version already on npm but never swallows npm errors.
 See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for current account requirements.
 
 **Installer test:** after packaging, `scripts\test-installer.ps1 -IsccPath '<path-to-ISCC.exe>'` compiles the
