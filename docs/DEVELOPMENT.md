@@ -120,6 +120,8 @@ Run `--render-island <output-folder> --no-startup`; `island-8-log-activity.png` 
 reader, grouping and island view model over those logs (the earlier images remain illustrative demos).
 The scenario has a three-day-old coordinator, two concurrent child sessions, one runtime agent and an unrelated session.
 The Project's timer is eight minutes, not three days or the sum of its workers' durations.
+The [before](images/copilot-projects-before.png) and [after](images/copilot-projects-after.png) captures use
+the same fixture and clock, with labels outside the rendered UI. These are fabricated reproductions, not live user sessions.
 
 **Idle cost** (the gate for every release): Release build, real logs, own `TRACK_DATA` with the island off, popover
 closed; settle, then sample `Get-Process` for 5 minutes. Targets: at most 0.5 % of one core and 60 MB working set,
