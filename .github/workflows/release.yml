@@ -2,16 +2,20 @@ name: Release
 
 # Push a tag like v1.0.0 (it must match <Version> in src/Track.App/Track.App.csproj) to build, test, package
 # and publish a GitHub release with the ZIP, Setup EXE and their SHA-256 checksums.
+# Each release file and Track.exe get a GitHub build provenance attestation (gh attestation verify).
 on:
   push:
     tags: ['v*.*.*']
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write      # create the release
+      id-token: write      # Sigstore certificate for the attestation
+      attestations: write  # store the attestation
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +41,15 @@ jobs:
       - name: Verify installer lifecycle (isolated per-user install)
         shell: pwsh
         run: ./scripts/test-installer.ps1 -IsccPath "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+
+      # After the last change to the files, before publishing: a failure stops the release.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/Track-*-win-x64.zip
+            artifacts/Track-*-win-x64-setup.exe
+            artifacts/Track-*-win-x64/publish/Track.exe
 
       - name: Publish the GitHub release
         shell: pwsh

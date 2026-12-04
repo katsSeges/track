@@ -48,7 +48,7 @@ To release:
 3. Push, wait for CI, then push a matching tag: `git tag v1.2.3; git push origin v1.2.3`.
 
 `.github/workflows/release.yml` then builds, tests, installs Inno Setup, runs `scripts\package.ps1 -RequireInstaller`,
-runs the installer test and publishes the ZIP, the Setup EXE and a `.sha256` for each. Neither needs .NET installed.
+runs the installer test, attests the files and publishes the ZIP, the Setup EXE and a `.sha256` for each. Neither needs .NET installed.
 CI (`ci.yml`) runs the same packaging and installer test on every push and pull request, so a tag never meets them first.
 Both install a pinned Inno Setup with `scripts\installer\Install-InnoSetup.ps1` (SHA-256 and signature checked).
 
@@ -70,7 +70,25 @@ rights, with a Start menu shortcut, an optional desktop shortcut, a finish-page 
   kept; invalid JSON stops Setup before installing). `TRACK_DATA` is honored.
 - **A running Track** must be closed first (Setup checks the app's single-instance mutex; it never kills it).
 - **Uninstall** keeps settings and usage data and removes only a startup entry pointing at its own install.
-- The Setup EXE is not code-signed yet.
+- The Setup EXE and Track.exe are not code-signed (that needs a paid certificate), so SmartScreen can warn.
+
+**Provenance:** after the installer test and before publishing, the release job uses `actions/attest` (pinned by
+commit) to create a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds)
+for the ZIP, the Setup EXE and `publish\Track.exe` (the same file the ZIP and the installer contain). It is free for
+public repositories, keyless (a short-lived Sigstore certificate from the job's OIDC token) and needs no secrets. The
+job has `contents: write`, `id-token: write` and `attestations: write`; the workflow default is no permissions.
+If attesting fails, no release is created. Anyone can check a file:
+
+```powershell
+gh attestation verify Track-1.4.1-win-x64-setup.exe --repo katsSeges/track
+# stricter: only files from the release workflow
+gh attestation verify Track-1.4.1-win-x64-setup.exe --repo katsSeges/track `
+    --signer-workflow katsSeges/track/.github/workflows/release.yml
+```
+
+An installed copy verifies the same way (`"$env:LOCALAPPDATA\Programs\Track\Track.exe"`). This proves where a file
+came from; it is not Authenticode and does not change SmartScreen. Releases up to v1.4.0 have no attestation and are
+left as they are; rebuilding them would not reproduce the same bytes.
 
 **Installer test:** after packaging, `scripts\test-installer.ps1 -IsccPath '<path-to-ISCC.exe>'` compiles the
 installer with a unique test AppId, temporary install and data folders and its own Start menu group, and never

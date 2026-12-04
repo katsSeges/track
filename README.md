@@ -47,7 +47,10 @@ No admin rights or .NET needed. Track starts right away and with Windows (turn t
 - **Uninstall:** Windows **Settings > Apps > Installed apps**. Your settings and usage data are kept.
 - **ZIP instead:** unzip `Track-<version>-win-x64.zip` and run `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`
   (`scripts\uninstall.ps1` removes it).
-- The installer isn't code-signed yet, so SmartScreen may warn: choose **More info > Run anyway**.
+- The installer isn't code-signed, so SmartScreen may warn: choose **More info > Run anyway**.
+- **Check a download** (releases after v1.4.0) with the [GitHub CLI](https://cli.github.com/):
+  `gh attestation verify Track-<version>-win-x64-setup.exe --repo katsSeges/track`. It proves the file was built
+  by this repository's release workflow from the tagged source. It also works for the ZIP and for `Track.exe`.
 
 </details>
 
