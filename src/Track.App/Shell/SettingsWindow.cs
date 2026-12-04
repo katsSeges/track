@@ -188,6 +188,8 @@ internal sealed class SettingsWindow : Window
 
         page.Children.Add(Section("General", Group(
             Row("Start with Windows", null, Switch(settings.StartWithWindows, _viewModel.SetStartWithWindows, "Start with Windows")),
+            Row("Check for updates", "Notify only, at startup and daily",
+                Switch(settings.Behavior.CheckForUpdates, _viewModel.SetCheckForUpdates, "Check for updates")),
             Row("Notifications", "When an agent finishes or a budget is reached",
                 Switch(settings.Behavior.NotificationsEnabled, _viewModel.SetNotificationsEnabled, "Notifications")))));
 

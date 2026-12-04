@@ -24,6 +24,7 @@ using Track.Core.Settings;
 using Track.Core.Tray;
 using Track.Core.Time;
 using Track.Core.Usage;
+using Track.Core.Updates;
 using ThemeMode = Track.Core.Settings.ThemeMode;
 
 namespace Track.App.Shell;
@@ -103,6 +104,12 @@ public sealed class TrayController : IDisposable
     private readonly TrayIconRenderer _renderer = new();
     private readonly DispatcherTimer _tick;
     private readonly DispatcherTimer _priceTimer;
+    private readonly DispatcherTimer _updateTimer;
+    private readonly HttpClient _updateHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly CancellationTokenSource _updateCancellation = new();
+    private bool _checkingUpdate;
+    private MenuItem? _releaseMenuItem;
+    private readonly string _npmStartupMarker = Path.Combine(AppContext.BaseDirectory, "track-npm-startup.txt");
     private readonly DispatcherTimer _pointer;
     private readonly UsageStore _store;
     private readonly ActivityReader _activity;
@@ -222,6 +229,7 @@ public sealed class TrayController : IDisposable
 
         _tick = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _vm.Tick(), ui) { IsEnabled = false };
         _priceTimer = new DispatcherTimer(TimeSpan.FromHours(6), DispatcherPriority.Background, (_, _) => LoadPrices(), ui);
+        _updateTimer = new DispatcherTimer(TimeSpan.FromDays(1), DispatcherPriority.Background, (_, _) => CheckForUpdates(), ui) { IsEnabled = false };
     }
 
     private bool AppDark(AppOptions o) => o.DarkOverride ?? (_settings.Appearance.Theme switch
@@ -251,7 +259,7 @@ public sealed class TrayController : IDisposable
     {
         if (_options.ManageStartup)
         {
-            new StartupManager(new StartupRegistry(), Environment.ProcessPath!).Apply(_settings.StartWithWindows);
+            ApplyStartup(_settings.StartWithWindows);
         }
 
         ApplyTheme();
@@ -336,6 +344,50 @@ public sealed class TrayController : IDisposable
             });
         });
         LoadPrices();
+        _updateTimer.Start();
+        CheckForUpdates();
+    }
+
+    private void ApplyStartup(bool enabled) =>
+        new StartupManager(new StartupRegistry(), Environment.ProcessPath!,
+            File.Exists(_npmStartupMarker) ? File.ReadAllText(_npmStartupMarker) : null).Apply(enabled);
+
+    private async void CheckForUpdates()
+    {
+        if (!_settings.Behavior.CheckForUpdates || _checkingUpdate || IsRenderOnly)
+        {
+            return;
+        }
+
+        _checkingUpdate = true;
+        try
+        {
+            var version = typeof(TrayController).Assembly.GetName().Version!;
+            var update = await new UpdateChecker(_updateHttp).CheckAsync(
+                new Version(version.Major, version.Minor, version.Build),
+                _settings.Behavior.LastNotifiedUpdate, _updateCancellation.Token);
+            if (update is null || _updateCancellation.IsCancellationRequested || !_settings.Behavior.CheckForUpdates)
+            {
+                return;
+            }
+
+            _releaseMenuItem!.Header = $"Update available: {update.Version} (open release)";
+            _tray?.ShowNotification($"Track {update.Version} is available",
+                update.Message(File.Exists(_npmStartupMarker)), NotificationIcon.Info, sound: false);
+            ChangeSettings(_settings with
+            {
+                Behavior = _settings.Behavior with { LastNotifiedUpdate = update.Version },
+            });
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException
+            or System.Text.Json.JsonException or FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Update check failed: {error.Message}");
+        }
+        finally
+        {
+            _checkingUpdate = false;
+        }
     }
 
     /// <summary>Saves the snapshot and settings and removes the tray icon.</summary>
@@ -346,6 +398,10 @@ public sealed class TrayController : IDisposable
         _hotkeyHost?.Dispose();
         _tick.Stop();
         _priceTimer.Stop();
+        _updateTimer.Stop();
+        _updateCancellation.Cancel();
+        _updateHttp.Dispose();
+        _updateCancellation.Dispose();
         _pointer.Stop();
         _trim.Stop();
         _watchers.ForEach(w => w.Dispose());
@@ -1427,6 +1483,10 @@ public sealed class TrayController : IDisposable
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Settings…", () => OpenSettings(SettingsTab.General)));
         menu.Items.Add(Item("Analytics…", OpenAnalytics));
+        _releaseMenuItem = Item("Releases / update instructions…", () =>
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "https://github.com/katsSeges/track/releases/latest") { UseShellExecute = true }));
+        menu.Items.Add(_releaseMenuItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Quit", () => Application.Current.Shutdown()));
         return menu;
@@ -1446,7 +1506,7 @@ public sealed class TrayController : IDisposable
         _settings = settings;
         if (startupChanged && _options.ManageStartup && !IsRenderOnly)
         {
-            new StartupManager(new StartupRegistry(), Environment.ProcessPath!).Apply(settings.StartWithWindows);
+            ApplyStartup(settings.StartWithWindows);
         }
 
         if (_startupMenuItem is not null)
@@ -1454,9 +1514,10 @@ public sealed class TrayController : IDisposable
             _startupMenuItem.IsChecked = settings.StartWithWindows;
         }
 
-        if (!IsRenderOnly)
+        if (!IsRenderOnly && !_settingsStore.Save(settings))
         {
-            _settingsStore.Save(settings);
+            _vm.StatusText = "Settings could not be saved. Check access to Track's data directory.";
+            System.Diagnostics.Trace.TraceWarning("Track settings could not be saved.");
         }
         if (!fromSettingsWindow)
         {

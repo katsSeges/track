@@ -77,6 +77,10 @@ public sealed record AppearanceSettings
 
 public sealed record BehaviorSettings
 {
+    public bool CheckForUpdates { get; set; } = true;
+
+    public string LastNotifiedUpdate { get; set; } = "";
+
     public bool NotificationsEnabled { get; set; }
 
     /// <summary>Off until the user turns it on: a global shortcut takes those keys from every other app.</summary>
@@ -312,9 +316,9 @@ public interface IStartupRegistry
 }
 
 /// <summary>Keeps the startup entry in line with the setting, touching the registry only when it differs.</summary>
-public sealed class StartupManager(IStartupRegistry registry, string exePath)
+public sealed class StartupManager(IStartupRegistry registry, string exePath, string? startupCommand = null)
 {
-    public string Command => $"\"{exePath}\"";
+    public string Command => startupCommand ?? $"\"{exePath}\"";
 
     public void Apply(bool startWithWindows)
     {

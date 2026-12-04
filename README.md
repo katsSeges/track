@@ -40,6 +40,22 @@
 Download `Track-<version>-win-x64-setup.exe` from [Releases](https://github.com/katsSeges/track/releases/latest) and run it.
 No admin rights or .NET needed. Track starts right away and with Windows (turn that off in the tray menu).
 
+**npm alternative** (Windows x64, Node.js 20+; available after the package's first publish):
+
+```powershell
+npm install -g track-tray
+track-tray
+```
+
+The first launch downloads the matching release and checks its SHA-256; later launches use a separate
+`%LOCALAPPDATA%\TrackNpm` cache. No postinstall script is needed. Quit any other Track installation before
+switching: only one copy runs at a time. See [npm details and uninstall instructions](npm/README.md).
+
+New builds check GitHub for updates at startup and daily, notifying once per new version; they **never
+download an update or restart automatically**. Disable this in **Settings > General > Check for updates**.
+The tray's **Releases / update instructions** item opens the download page. For npm installs, quit Track,
+run `npm i -g track-tray@latest`, then `track-tray`. Installer users run the newer Setup EXE.
+
 <details>
 <summary><b>Upgrade, uninstall, ZIP</b></summary>
 
@@ -48,6 +64,8 @@ No admin rights or .NET needed. Track starts right away and with Windows (turn t
 - **ZIP instead:** unzip `Track-<version>-win-x64.zip` and run `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`
   (`scripts\uninstall.ps1` removes it).
 - The installer isn't code-signed, so SmartScreen may warn: choose **More info > Run anyway**.
+- npm downloads normally lack Mark-of-the-Web and therefore do not normally show that SmartScreen prompt.
+  The binary is still **unsigned**; absence of a prompt is not proof of trust.
 - **Check a download** (releases after v1.4.0) with the [GitHub CLI](https://cli.github.com/):
   `gh attestation verify Track-<version>-win-x64-setup.exe --repo katsSeges/track`. It proves the file was built
   by this repository's release workflow from the tagged source. It also works for the ZIP and for `Track.exe`.
@@ -57,7 +75,9 @@ No admin rights or .NET needed. Track starts right away and with Windows (turn t
 ## Private by design
 
 Track reads provider logs locally. It does not upload your usage. It downloads the public LiteLLM price list daily
-for cost estimates. If you explicitly enable Ollama, Track checks its status only through the local
+for cost estimates and, unless disabled, checks public GitHub release metadata for updates (no usage data sent).
+The npm launcher also downloads the matching release on first use of each package version.
+If you explicitly enable Ollama, Track checks its status only through the local
 `127.0.0.1:11434/api/ps` endpoint; Ollama is status-only and has no token accounting.
 
 | Agent | Logs |
