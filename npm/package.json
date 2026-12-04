@@ -1,0 +1,19 @@
+{
+  "name": "track-tray",
+  "version": "1.4.3",
+  "description": "Windows tray usage and activity monitor for coding agents",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/katsSeges/track.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/katsSeges/track",
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "engines": { "node": ">=20" },
+  "bin": { "track-tray": "cli.cjs" },
+  "files": ["cli.cjs", "launcher.cjs", "README.md"],
+  "scripts": { "test": "node --test" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" }
+}

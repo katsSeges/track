@@ -66,6 +66,9 @@ public sealed class SettingsViewModel : ObservableObject
     public void SetNotificationsEnabled(bool enabled) =>
         Update(settings => settings with { Behavior = settings.Behavior with { NotificationsEnabled = enabled } });
 
+    public void SetCheckForUpdates(bool enabled) =>
+        Update(settings => settings with { Behavior = settings.Behavior with { CheckForUpdates = enabled } });
+
     public void SetHotkey(bool enabled, string gesture) =>
         Update(settings =>
         {

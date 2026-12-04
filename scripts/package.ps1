@@ -19,6 +19,8 @@ $project = Join-Path $root 'src\Track.App\Track.App.csproj'
 $projectVersion = ([xml](Get-Content $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if (-not $Version) { $Version = $projectVersion }
 if ($Version -ne $projectVersion) { throw "Version '$Version' does not match <Version>$projectVersion</Version> in Track.App.csproj" }
+$npmVersion = (Get-Content (Join-Path $root 'npm\package.json') -Raw | ConvertFrom-Json).version
+if ($Version -ne $npmVersion) { throw "Version '$Version' does not match npm/package.json version '$npmVersion'" }
 
 if (-not $IsccPath) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue

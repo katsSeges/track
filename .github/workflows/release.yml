@@ -1,49 +1,109 @@
 name: Release
 
-# Push a tag like v1.0.0 (it must match <Version> in src/Track.App/Track.App.csproj) to build, test, package
-# and publish a GitHub release with the ZIP, Setup EXE and their SHA-256 checksums.
+# Every push to main releases <Version> from src/Track.App/Track.App.csproj if it is not released yet:
+# build, test, package, attest, create tag v<Version> + GitHub release (ZIP, Setup EXE, SHA-256 checksums),
+# then publish track-tray to npm. An already released version is a successful no-op; a GitHub release whose
+# npm version is missing only publishes to npm. Pushing a matching v*.*.* tag by hand works the same way.
+# (Tags created here with GITHUB_TOKEN do not trigger another run.)
 # Each release file and Track.exe get a GitHub build provenance attestation (gh attestation verify).
 on:
   push:
+    branches: [main]
     tags: ['v*.*.*']
 
 permissions: {}
+
+# One release at a time; never cancel a release that is publishing.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: windows-latest
     permissions:
       contents: write      # create the release
-      id-token: write      # Sigstore certificate for the attestation
+      id-token: write      # Sigstore attestation and npm trusted publishing
       attestations: write  # store the attestation
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - name: Decide what to release
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = ([xml](Get-Content src/Track.App/Track.App.csproj -Raw)).Project.PropertyGroup.Version |
+            Where-Object { $_ } | Select-Object -First 1
+          $npmVersion = (Get-Content npm/package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Track.App.csproj <Version> '$version' is not x.y.z." }
+          if ($npmVersion -ne $version) { throw "npm/package.json version $npmVersion does not match app version $version." }
+          $tag = "v$version"
+          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne $tag) {
+            throw "Tag ${{ github.ref_name }} does not match app version $version."
+          }
+          gh release view $tag --json tagName 2>$null | Out-Null
+          $released = $LASTEXITCODE -eq 0
+          $global:LASTEXITCODE = 0
+          $published = (npm view "track-tray@$version" version 2>$null) -eq $version
+          $global:LASTEXITCODE = 0
+          if (-not $released -and '${{ github.ref_type }}' -eq 'branch') {
+            $remote = git ls-remote --tags origin "refs/tags/$tag"
+            if ($remote -and -not $remote.StartsWith('${{ github.sha }}')) {
+              throw "Tag $tag exists at another commit without a GitHub release. Release it from that tag or bump the version."
+            }
+          }
+          "version=$version", "tag=$tag", "release=$(-not $released)".ToLower(), "npm=$(-not $published)".ToLower() |
+            Add-Content $env:GITHUB_OUTPUT
+          if ($released -and $published) { "$tag is already released on GitHub and npm; nothing to do." }
+          elseif ($released) { "$tag is on GitHub but not npm; publishing npm only." }
+          else { "Releasing $tag." }
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        if: steps.plan.outputs.release == 'true'
         with:
           dotnet-version: '10.0.x'
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.plan.outputs.npm == 'true'
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Test npm launcher and version alignment
+        if: steps.plan.outputs.npm == 'true'
+        working-directory: npm
+        run: npm test
+
       - name: Build
+        if: steps.plan.outputs.release == 'true'
         run: dotnet build Track.slnx -c Release --nologo
 
       - name: Test (100 % coverage gate)
+        if: steps.plan.outputs.release == 'true'
         shell: pwsh
         run: ./scripts/test.ps1
 
       - name: Install Inno Setup (pinned, hash-checked)
+        if: steps.plan.outputs.release == 'true'
         shell: pwsh
         run: ./scripts/installer/Install-InnoSetup.ps1
 
       - name: Package
+        if: steps.plan.outputs.release == 'true'
         shell: pwsh
-        run: ./scripts/package.ps1 -Version ('${{ github.ref_name }}'.TrimStart('v')) -RequireInstaller
+        run: ./scripts/package.ps1 -Version '${{ steps.plan.outputs.version }}' -RequireInstaller
 
       - name: Verify installer lifecycle (isolated per-user install)
+        if: steps.plan.outputs.release == 'true'
         shell: pwsh
         run: ./scripts/test-installer.ps1 -IsccPath "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 
       # After the last change to the files, before publishing: a failure stops the release.
       - name: Attest build provenance
+        if: steps.plan.outputs.release == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
@@ -52,17 +112,24 @@ jobs:
             artifacts/Track-*-win-x64/publish/Track.exe
 
       - name: Publish the GitHub release
+        if: steps.plan.outputs.release == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $version = '${{ steps.plan.outputs.version }}'
+          $tag = '${{ steps.plan.outputs.tag }}'
           $notes = "docs/release-notes/v$version.md"
           $assets = "artifacts/Track-$version-win-x64.zip", "artifacts/Track-$version-win-x64.zip.sha256",
                     "artifacts/Track-$version-win-x64-setup.exe", "artifacts/Track-$version-win-x64-setup.exe.sha256"
           if (Test-Path $notes) {
-            gh release create '${{ github.ref_name }}' @assets --title "Track $version" --notes-file $notes
+            gh release create $tag @assets --target '${{ github.sha }}' --title "Track $version" --notes-file $notes
           } else {
-            gh release create '${{ github.ref_name }}' @assets --title "Track $version" --generate-notes
+            gh release create $tag @assets --target '${{ github.sha }}' --title "Track $version" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish track-tray to npm (trusted publishing, no token)
+        if: steps.plan.outputs.npm == 'true'
+        working-directory: npm
+        run: npm publish --provenance --access public

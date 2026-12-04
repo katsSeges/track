@@ -117,6 +117,35 @@ public class SettingsTests
         Assert.False(store.Load().Behavior.NotificationsEnabled);
     }
 
+    [Fact]
+    public void Update_opt_out_and_last_notified_version_persist_without_affecting_agent_notifications()
+    {
+        var fs = new MockFileSystem();
+        var store = new SettingsStore(fs, Path);
+        Assert.True(store.Load().Behavior.CheckForUpdates);
+        var vm = new SettingsViewModel(new TrackSettings());
+        vm.SetCheckForUpdates(false);
+        var settings = vm.Settings with { Behavior = vm.Settings.Behavior with { LastNotifiedUpdate = "v1.5.0" } };
+        Assert.True(store.Save(settings));
+        var loaded = store.Load();
+        Assert.False(loaded.Behavior.CheckForUpdates);
+        Assert.False(loaded.Behavior.NotificationsEnabled);
+        Assert.Equal("v1.5.0", loaded.Behavior.LastNotifiedUpdate);
+        vm.SetCheckForUpdates(true);
+        Assert.True(vm.Settings.Behavior.CheckForUpdates);
+    }
+
+    [Fact]
+    public void Npm_startup_uses_the_launcher_instead_of_a_versioned_cached_executable()
+    {
+        var registry = Substitute.For<IStartupRegistry>();
+        const string command = "\"C:\\node\\node.exe\" \"C:\\npm\\cli.cjs\"";
+        var manager = new StartupManager(registry, @"C:\cache\Track.exe", command);
+        manager.Apply(true);
+        Assert.Equal(command, manager.Command);
+        registry.Received().Set(command);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("red")]
