@@ -21,6 +21,24 @@ public class AgentActivityTrackerTests
         _tracker.Working(T0 + after, writes ?? NoWrites, _ => processAlive);
 
     [Fact]
+    public void A_copilot_conversation_without_a_prompt_does_not_use_its_days_old_creation_as_task_time()
+    {
+        Apply(ActivityKind.SessionStart, TimeSpan.FromDays(-3), Tool.Copilot);
+        Apply(ActivityKind.ModelSeen, TimeSpan.Zero, Tool.Copilot, model: "gpt-6.1-sol");
+        var writes = new Dictionary<(Tool, string), DateTimeOffset> { [(Tool.Copilot, "s")] = T0 };
+
+        var agent = Assert.Single(WorkingAt(TimeSpan.FromSeconds(10), writes: writes));
+
+        Assert.Equal(T0, agent.TurnStartedUtc);
+        Assert.Equal(T0.AddDays(-3), agent.SessionStartedUtc);
+
+        writes[(Tool.Copilot, "s")] = T0.AddSeconds(15);
+        Assert.Equal(T0, Assert.Single(WorkingAt(TimeSpan.FromSeconds(20), writes: writes)).TurnStartedUtc);
+        Assert.Empty(WorkingAt(TimeSpan.FromMinutes(5), writes: writes));
+        writes[(Tool.Copilot, "s")] = T0.AddMinutes(6);
+        Assert.Equal(T0.AddMinutes(6), Assert.Single(WorkingAt(TimeSpan.FromMinutes(6), writes: writes)).TurnStartedUtc);
+    }
+    [Fact]
     public void A_prompt_starts_work_and_the_end_stops_it()
     {
         Apply(ActivityKind.SessionStart, TimeSpan.Zero);

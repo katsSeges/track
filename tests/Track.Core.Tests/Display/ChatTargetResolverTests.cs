@@ -33,6 +33,17 @@ public sealed class ChatTargetResolverTests
         @"C:\Users\u\AppData\Roaming");
 
     [Fact]
+    public void Copilot_desktop_uses_the_installed_github_executable_not_the_display_name()
+    {
+        var target = ChatTargetResolver.TargetsFor(Tool.Copilot).Single(t => t.Id == "copilot-app");
+        var installed = Path.Combine(Folders.LocalAppData, @"Programs\GitHub Copilot\github.exe");
+
+        Assert.Contains(installed, ChatTargetResolver.CandidatePaths(target, Folders));
+        Assert.Contains(Path.Combine(Folders.LocalAppData, @"Programs\GitHub Copilot\GitHub Copilot.exe"),
+            ChatTargetResolver.CandidatePaths(target, Folders));
+    }
+
+    [Fact]
     public void Desktop_apps_are_looked_for_only_in_their_install_folders_never_on_path()
     {
         // claude.exe on PATH is the CLI; Windows names ignore case, so Claude.exe there would be the same file.

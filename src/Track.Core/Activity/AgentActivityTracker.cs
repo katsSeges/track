@@ -8,6 +8,7 @@ namespace Track.Core.Activity;
 /// <param name="TurnStartedUtc">When the current task started (the user's last prompt).</param>
 /// <param name="TurnEndedUtc">Set when the agent's own turn ended while its sub-agents still run: its timer stops there.</param>
 /// <param name="SubAgents">Its sub-agents, running and finished, in display order (parents before their children); null when none.</param>
+/// <param name="IsProjectGroup">A Copilot desktop coordination tree; its task timer is the group's wall-clock span.</param>
 public sealed record AgentActivity(
     Tool Tool,
     string SessionId,
@@ -15,7 +16,9 @@ public sealed record AgentActivity(
     DateTimeOffset SessionStartedUtc,
     string? Model,
     DateTimeOffset? TurnEndedUtc = null,
-    IReadOnlyList<SubAgentActivity>? SubAgents = null)
+    IReadOnlyList<SubAgentActivity>? SubAgents = null,
+    string? Name = null,
+    bool IsProjectGroup = false)
 {
     public IReadOnlyList<SubAgentActivity> Subs => SubAgents ?? [];
 }
@@ -23,7 +26,8 @@ public sealed record AgentActivity(
 /// <summary>A sub-agent of a working agent.</summary>
 /// <param name="Depth">1 for one started by the main agent, 2 for one started by a sub-agent, and so on.</param>
 /// <param name="EndedUtc">When it finished; null while it runs.</param>
-/// <param name="OwnSession">It has its own session log and usage (Codex), so its tokens are not in the parent's session.</param>
+/// <param name="OwnSession">It has its own session log and usage (Codex or a Copilot desktop child), not in the parent's session.</param>
+/// <param name="Idle">A structural coordinator with no current work; its descendants may still run.</param>
 public sealed record SubAgentActivity(
     Tool Tool,
     string Id,
@@ -34,9 +38,10 @@ public sealed record SubAgentActivity(
     DateTimeOffset StartedUtc,
     DateTimeOffset? EndedUtc,
     long Tokens,
-    bool OwnSession = false)
+    bool OwnSession = false,
+    bool Idle = false)
 {
-    public bool Running => EndedUtc is null;
+    public bool Running => EndedUtc is null && !Idle;
 }
 
 /// <summary>
@@ -62,6 +67,8 @@ public sealed class AgentActivityTracker
     public static readonly TimeSpan EndSettle = TimeSpan.FromSeconds(15);
 
     private readonly Dictionary<(Tool, string), Session> _sessions = [];
+    private readonly CopilotProjects _copilotProjects = new();
+    internal IReadOnlyList<CopilotSessionLink> CopilotLinks { get; set; } = [];
 
     public void Apply(ActivityEvent e)
     {
@@ -98,6 +105,7 @@ public sealed class AgentActivityTracker
                 s.Working = true;
                 s.Waiting = false;
                 s.PendingEnd = null;
+                s.UnmarkedStart = null;
                 break;
             case ActivityKind.WaitStart:
                 s.Working = false;
@@ -119,6 +127,7 @@ public sealed class AgentActivityTracker
                 s.Waiting = false;
                 s.PendingEnd = null;
                 s.LastEnd = e.At;
+                s.UnmarkedStart = null;
                 break;
             case ActivityKind.ModelSeen:
                 s.Model = e.Model;
@@ -203,17 +212,22 @@ public sealed class AgentActivityTracker
             }
             else if (StillWritten(session, now, written))
             {
-                // Carried on after an end marker: the task timer starts at that end (the prompt that led to it is unknown).
-                result.Add(Activity(key, session, session.Working ? session.TurnStart : session.LastEnd ?? session.SessionStart, null, subs));
+                // A long-lived Copilot Project may write without a prompt. Only observed work is known,
+                // not all the time since it was created (or since an old task ended).
+                var start = key.Item1 == Tool.Copilot && !session.Working
+                    ? session.UnmarkedStart ??= written!.Value
+                    : session.Working ? session.TurnStart : session.LastEnd ?? session.SessionStart;
+                result.Add(Activity(key, session, start, null, subs));
             }
             else
             {
                 // Not shown: its finished sub-agents leave with it.
                 session.Subs.Where(p => p.Value.End is not null).Select(p => p.Key).ToList().ForEach(k => session.Subs.Remove(k));
+                session.UnmarkedStart = null;
             }
         }
 
-        return result.OrderBy(a => a.TurnStartedUtc).ThenBy(a => a.Tool).ToList();
+        return _copilotProjects.Group(result, CopilotLinks);
     }
 
     private static AgentActivity Activity((Tool, string) key, Session s, DateTimeOffset turnStart, DateTimeOffset? turnEnd, List<SubAgentActivity> subs) =>
@@ -289,8 +303,23 @@ public sealed class AgentActivityTracker
     }
 
     /// <summary>Sessions waiting for the user's answer (Copilot's <c>ask_user</c>); they are not working.</summary>
-    public IReadOnlySet<(Tool Tool, string SessionId)> Waiting() =>
-        _sessions.Where(p => p.Value.Waiting).Select(p => p.Key).ToHashSet();
+    public IReadOnlySet<(Tool Tool, string SessionId)> Waiting()
+    {
+        var waiting = _sessions.Where(p => p.Value.Waiting).Select(p => p.Key).ToHashSet();
+        var parents = CopilotLinks.GroupBy(l => l.SessionId).ToDictionary(g => g.Key, g => g.First().ParentSessionId);
+        foreach (var (_, session) in waiting.Where(p => p.Item1 == Tool.Copilot).ToList())
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { session };
+            var id = session;
+            while (parents.TryGetValue(id, out var parent) && seen.Add(parent))
+            {
+                waiting.Add((Tool.Copilot, parent));
+                id = parent;
+            }
+        }
+
+        return waiting;
+    }
 
     /// <summary>
     /// The tray's rule: the log was written within the active window, and not just as the tail of an ended turn.
@@ -313,6 +342,8 @@ public sealed class AgentActivityTracker
         public DateTimeOffset? PendingEnd { get; set; }
 
         public DateTimeOffset? LastEnd { get; set; }
+
+        public DateTimeOffset? UnmarkedStart { get; set; }
 
         public bool Working { get; set; }
 
@@ -382,6 +413,11 @@ public sealed class ActivityReader(IFileSystem fileSystem, LogScanner scanner, A
             }
         }
 
+        tracker.CopilotLinks = files.Where(f => f.Tool == Tool.Copilot)
+            .Select(f => Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(f.Path)))!, "data.db"))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(path => CopilotProjects.Read(fileSystem, path))
+            .ToList();
         var current = files.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _files.Keys.Where(p => !current.Contains(p)).ToList().ForEach(p => _files.Remove(p));
         return lastWrite;

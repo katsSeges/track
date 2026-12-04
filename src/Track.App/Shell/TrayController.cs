@@ -921,7 +921,9 @@ public sealed class TrayController : IDisposable
             _vm.UsageRefreshed();
         }
 
-        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var clock = new ManualClock(Environment.GetEnvironmentVariable("TRACK_RENDER_TIME") is { } renderTime
+            ? DateTimeOffset.Parse(renderTime, System.Globalization.CultureInfo.InvariantCulture)
+            : _time.GetUtcNow());
         var machine = new IslandStateMachine(clock, () => _settings.Island);
         var vm = new IslandViewModel(machine, _store, _usage, _periods, clock, () => _settings.Island, () => _vm.ListedTools, () => _vm.LiveRows);
         var window = new IslandWindow { Left = -4000, Top = 0 };
@@ -993,6 +995,9 @@ public sealed class TrayController : IDisposable
         Save("6-idle");
         machine.Click();
         Save("7-opened-nothing-running");
+        var writes = _activity.Refresh(clock.Now);
+        machine.Update(_activity.Tracker.Working(clock.Now, writes, _ => true), false);
+        Save("8-log-activity");
         window.Close();
         Application.Current.Shutdown();
     }
