@@ -95,4 +95,35 @@ public class IslandSubAgentTests
         _island.Update([agent], false);
         Assert.Equal("1.3M", ViewModel().Build().MainExtra);
     }
+
+    [Fact]
+    public void A_Project_shows_task_wall_time_even_in_session_mode_and_counts_each_session_once()
+    {
+        Use(Tool.Copilot, "project", 100);
+        Use(Tool.Copilot, "child", 200); // includes its runtime agent's 50 tokens
+        _settings.TimerFrom = IslandTimerFrom.Session;
+        var agent = new AgentActivity(Tool.Copilot, "project", Now.AddMinutes(-8), Now.AddDays(-3), null,
+            SubAgents:
+            [
+                Sub("child", "Implementation", null, "m", 0, 1, 360, own: true, tool: Tool.Copilot),
+                Sub("runtime", "Implementer", null, "m", 50, 2, 240, tool: Tool.Copilot),
+                Sub("idle", "Coordinator", null, null, 0, 1, 0, own: true, tool: Tool.Copilot) with { Idle = true },
+            ], Name: "Demo project", IsProjectGroup: true);
+        _island.Update([agent], false);
+
+        var compact = ViewModel().Build();
+        Assert.Equal("8:00", compact.MainText);
+        Assert.Equal("300", compact.MainExtra);
+        Assert.Equal(2, compact.SubAgentDots);
+        _island.Click();
+        var row = Assert.Single(ViewModel().Build().Rows);
+        Assert.Equal("Demo project", row.Name);
+        Assert.Equal("3 sessions · 300 total", row.Detail);
+        Assert.Equal("task wall time", row.SessionTimer);
+        Assert.Equal("8:00", row.TaskTimer);
+        Assert.Equal("m · 200 tokens", row.Subs[0].Meta);
+        Assert.Equal("idle", row.Subs[2].Timer);
+        _island.Update([agent with { SubAgents = null }], false);
+        Assert.Equal("1 session · 100 total", Assert.Single(ViewModel().Build().Rows).Detail);
+    }
 }

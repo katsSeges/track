@@ -413,7 +413,7 @@ public sealed class IslandViewModel(
     {
         MainTool = agent.Tool,
         Logos = [agent.Tool],
-        MainText = Format.Timer(s.TimerFrom == IslandTimerFrom.Turn ? TaskTime(agent, now) : now - agent.SessionStartedUtc),
+        MainText = Format.Timer(agent.IsProjectGroup || s.TimerFrom == IslandTimerFrom.Turn ? TaskTime(agent, now) : now - agent.SessionStartedUtc),
         SubAgentDots = Math.Min(MaxDots, agent.Subs.Count(x => x.Running)),
         MainExtra = s.Compact switch
         {
@@ -428,10 +428,12 @@ public sealed class IslandViewModel(
         var today = usage.Totals(null, periods.Range(Period.Today));
         var rows = working.Select(w => new IslandAgentRow(
             w.Tool,
-            ToolNames.Display(w.Tool),
-            $"{w.Model ?? "model unknown"} · {Format.Tokens(SessionTokens(w))} this session",
+            w.Name ?? ToolNames.Display(w.Tool),
+            w.IsProjectGroup
+                ? $"{w.Subs.Count(s => s.OwnSession) + 1} {(w.Subs.Any(s => s.OwnSession) ? "sessions" : "session")} · {Format.Tokens(SessionTokens(w))} total"
+                : $"{w.Model ?? "model unknown"} · {Format.Tokens(SessionTokens(w))} this session",
             Format.Timer(TaskTime(w, now)),
-            "session " + Format.Timer(now - w.SessionStartedUtc),
+            w.IsProjectGroup ? "task wall time" : "session " + Format.Timer(now - w.SessionStartedUtc),
             SubRows(w, now))).ToList();
 
         var opened = empty with
@@ -496,7 +498,7 @@ public sealed class IslandViewModel(
     /// <summary>The agent's task time; it stops when its own turn ended while sub-agents still run.</summary>
     private static TimeSpan TaskTime(AgentActivity agent, DateTimeOffset now) => (agent.TurnEndedUtc ?? now) - agent.TurnStartedUtc;
 
-    private static IReadOnlyList<IslandSubAgentRow>? SubRows(AgentActivity agent, DateTimeOffset now)
+    private IReadOnlyList<IslandSubAgentRow>? SubRows(AgentActivity agent, DateTimeOffset now)
     {
         if (agent.Subs.Count == 0)
         {
@@ -505,19 +507,20 @@ public sealed class IslandViewModel(
 
         return agent.Subs.Select(x =>
         {
-            var meta = string.Join(" · ", new[] { x.Model, x.Tokens > 0 ? $"{Format.Tokens(x.Tokens)} tokens" : null }.OfType<string>());
+            var tokens = x.OwnSession && store.Sessions.TryGetValue(new SessionKey(x.Tool, x.Id), out var session) ? session.Tokens.Total : x.Tokens;
+            var meta = string.Join(" · ", new[] { x.Model, tokens > 0 ? $"{Format.Tokens(tokens)} tokens" : null }.OfType<string>());
             return new IslandSubAgentRow(
                 x.Tool,
                 x.Name ?? "sub-agent",
                 x.Task,
                 meta.Length > 0 ? meta : null,
-                x.EndedUtc is { } end ? "done " + Format.Timer(end - x.StartedUtc) : Format.Timer(now - x.StartedUtc),
+                x.Idle ? "idle" : x.EndedUtc is { } end ? "done " + Format.Timer(end - x.StartedUtc) : Format.Timer(now - x.StartedUtc),
                 x.Running,
                 x.Depth);
         }).ToList();
     }
 
-    /// <summary>The whole session's tokens: its own log, plus sub-agents with their own session (Codex), whose usage is kept apart.</summary>
+    /// <summary>Session tokens, including separate child-session logs but not double-counting in-log runtime agents.</summary>
     private long SessionTokens(AgentActivity agent) =>
         OwnSessionTokens(agent) + agent.Subs.Where(x => x.OwnSession).Sum(x => store.Sessions.TryGetValue(new SessionKey(agent.Tool, x.Id), out var sub) ? sub.Tokens.Total : 0);
 

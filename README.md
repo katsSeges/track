@@ -24,6 +24,7 @@
 - **Who is working.** Provider marks in your tray light up while an agent works. Providers with recent usage or live activity appear automatically; you can also turn providers on or off in Settings.
 - **What it costs.** Tokens and an estimated price for today, this week and this month, with adaptive charts for enabled providers.
 - **Long tasks at a glance.** A small black island at the top of the screen shows each running agent, its timer, and the sub-agents it started.
+- **Copilot Projects together.** Coordinated workspace and chat sessions appear under their Project, with runtime sub-agents nested beneath the session that started them. Independent and detached sessions stay separate.
 - **More agents.** Gemini CLI, OpenCode, Cline and Roo Code too; Ollama shows what it is running. Each one is Auto, On or Off in Settings.
 - **More detail.** Analytics shows 7, 30 or 90 days (or your own range) per provider, with models, sessions, your busiest hours and a CSV export.
 
@@ -79,6 +80,14 @@ for cost estimates. If you explicitly enable Ollama, Track checks its status onl
 - Click the island to open it: **Now** lists the agents and sub-agents, **Usage** has the charts.
 - The **–** button on the island tucks it away while agents keep working. Rest the mouse on the top edge to peek.
 - When an agent finishes, the island says "done"; when Copilot asks you something, it says "needs you".
+
+Copilot Project groups show **task wall time**, not the Project's age or the sum of concurrent workers.
+The timer starts at the earliest currently observed task and keeps that start until the group goes idle;
+an idle coordinator does not stop delegated work's clock. This is elapsed time, not accumulated labor or CPU time,
+and includes pauses while another member is still working. If no prompt was observed, Track starts from the first
+observed active log write, not the conversation's creation date. Ordinary sessions still show their conversation age
+separately. Grouping reads only coordination IDs and display names from the desktop app's local `.copilot\data.db`;
+missing metadata leaves CLI sessions separate. An unavailable or unsupported database is traced and retried on refresh.
 
 </details>
 

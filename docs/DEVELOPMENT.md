@@ -90,6 +90,7 @@ For checking the app without clicking around:
 | `TRACK_DIAG=1` | write the current state to `<data>\diag.txt` (incl. `subagent:` lines) |
 | `TRACK_POINTER_FILE=<file>` | drive the island with `x,y`, `click`, `minimize`, `fullscreen` lines, and the tabs and charts with `island:tab usage`, `island:period week`, `island:bar 17`, `popover:period month`, `popover:bar 29`, and the windows with `window:settings open`, `window:analytics close` |
 | `TRACK_CLOCK_OFFSET=<seconds>` | with `TRACK_DIAG=1` only: run the app's clock this far ahead (or behind) to watch midnight, week and month rollover |
+| `TRACK_RENDER_TIME=<ISO timestamp>` | freeze the island render clock only; useful with fabricated logs for comparable screenshots |
 | `--open`, `--card <tool>`, `--theme light\|dark` | open the popover (and card) at start |
 | `--render-icons <dir>`, `--render-popover <dir>`, `--render-island <dir>`, `--render-settings <dir>`, `--render-analytics <dir>` | save PNGs and exit without changing user settings, snapshots or alert state |
 | `--no-startup` | leave the "start with Windows" entry alone |
@@ -111,6 +112,16 @@ host. Render mode does not write settings, snapshots or budget-alert state. Alwa
 `TRACK_DATA` paths and stop any running Track instance before launching a render because the app is single-instance.
 Do not automate real desktop clicks; use `TRACK_POINTER_FILE` and `TRACK_DIAG` for interaction checks. With
 `TRACK_INSTANCE` set, renders and measurements run while your own Track keeps running.
+
+For a reproducible Copilot Project comparison, `python scripts\demo-copilot-projects.py <empty-demo-home>`
+creates only fabricated logs and a minimal metadata database. Set `TRACK_HOME` to that home, `TRACK_DATA` to a
+separate temporary folder, `TRACK_INSTANCE` to a unique render name, and `TRACK_RENDER_TIME=2026-12-04T10:00:00Z`.
+Run `--render-island <output-folder> --no-startup`; `island-8-log-activity.png` renders the actual activity
+reader, grouping and island view model over those logs (the earlier images remain illustrative demos).
+The scenario has a three-day-old coordinator, two concurrent child sessions, one runtime agent and an unrelated session.
+The Project's timer is eight minutes, not three days or the sum of its workers' durations.
+The [before](images/copilot-projects-before.png) and [after](images/copilot-projects-after.png) captures use
+the same fixture and clock, with labels outside the rendered UI. These are fabricated reproductions, not live user sessions.
 
 **Idle cost** (the gate for every release): Release build, real logs, own `TRACK_DATA` with the island off, popover
 closed; settle, then sample `Get-Process` for 5 minutes. Targets: at most 0.5 % of one core and 60 MB working set,

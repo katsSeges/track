@@ -16,7 +16,10 @@ public sealed record ChatTargetDefinition(
     string ExecutableName,
     ChatTargetKind Kind,
     IReadOnlyList<string> InstallFolders,
-    IReadOnlyList<string> Arguments);
+    IReadOnlyList<string> Arguments)
+{
+    public IReadOnlyList<string> AlternativeExecutableNames { get; init; } = [];
+}
 
 public sealed record ChatLaunchSpec(
     string TargetId,
@@ -51,7 +54,8 @@ public static class ChatTargetResolver
             ],
             [Tool.Copilot] =
             [
-                App("copilot-app", "GitHub Copilot", "GitHub Copilot.exe", @"Programs\GitHub Copilot"),
+                App("copilot-app", "GitHub Copilot", "github.exe", @"Programs\GitHub Copilot")
+                    with { AlternativeExecutableNames = ["GitHub Copilot.exe"] },
                 App("vscode-chat", "VS Code", "Code.exe", VsCode),
                 Cli("copilot-cli", "Copilot CLI", "copilot.exe"),
             ],
@@ -75,8 +79,11 @@ public static class ChatTargetResolver
         {
             foreach (var folder in target.InstallFolders)
             {
-                yield return Path.Combine(folders.LocalAppData, folder, target.ExecutableName);
-                yield return Path.Combine(folders.ProgramFiles, folder, target.ExecutableName);
+                foreach (var name in new[] { target.ExecutableName }.Concat(target.AlternativeExecutableNames))
+                {
+                    yield return Path.Combine(folders.LocalAppData, folder, name);
+                    yield return Path.Combine(folders.ProgramFiles, folder, name);
+                }
             }
 
             yield break;
