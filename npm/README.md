@@ -10,7 +10,21 @@ track-tray
 The first launch downloads the matching GitHub release ZIP, verifies its published SHA-256, and
 atomically caches the self-contained app under `%LOCALAPPDATA%\TrackNpm\<version>`.
 There is no postinstall script and no runtime npm dependency. An offline first launch fails clearly;
-an already cached version works offline. A second launch exits harmlessly if Track is already running.
+an already cached version works offline.
+
+`track-tray` prints what it is doing, then returns to the prompt while Track keeps running:
+
+```text
+Downloading Track v1.4.4 (59.8 MB)...
+  100% (59.8 MB of 59.8 MB)
+Verifying SHA-256 checksum...
+Extracting...
+Track v1.4.4 is running in the system tray (check the ^ overflow).
+```
+
+Later launches use the cache and print only the last line. If Track is already running (from npm or
+the Setup installer), it says so and doesn't start a second copy. Track has no window: look for its
+icon in the notification area, or in the **^** overflow next to the clock.
 
 Track checks for updates at startup and daily, notifying once per version. It never automatically
 downloads an update or restarts. Disable checks in **Settings > General > Check for updates**.

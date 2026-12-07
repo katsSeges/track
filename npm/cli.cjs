@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 
-const { launch } = require('./launcher.cjs');
+const { createReporter, launch } = require('./launcher.cjs');
 
-launch(process.argv.slice(2)).catch(error => {
+const report = createReporter();
+launch(process.argv.slice(2), { report }).catch(error => {
+  report.end();
   console.error(`track-tray: ${error.message}`);
   process.exitCode = 1;
 });

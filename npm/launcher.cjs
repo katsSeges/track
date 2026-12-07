@@ -18,13 +18,67 @@ function assertPlatform(platform = process.platform, arch = process.arch) {
   }
 }
 
-async function download(url, destination, fetcher = fetch) {
+const mutexName = 'Local\\Track.TrayApp.SingleInstance';
+const trayHint = 'in the system tray (check the ^ overflow)';
+
+function megabytes(bytes) {
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+const silent = { status() {}, end() {}, download() { return () => {}; } };
+
+// Status lines for a person at a terminal; the download line updates in place only on a TTY.
+function createReporter(stream = process.stdout, now = Date.now) {
+  let open = false;
+  const close = () => {
+    if (open) stream.write('\n');
+    open = false;
+  };
+  return {
+    end: close,
+    status(text) {
+      close();
+      stream.write(`${text}\n`);
+    },
+    download(label) {
+      let started = false;
+      let last = -Infinity;
+      return (received, total) => {
+        if (!started) {
+          started = true;
+          close();
+          stream.write(`${label}${total ? ` (${megabytes(total)})` : ''}...\n`);
+        }
+        if (!stream.isTTY || received === 0) return;
+        const done = total > 0 && received >= total;
+        if (!done && now() - last < 100) return;
+        last = now();
+        const text = total ? `${Math.floor((received / total) * 100)}% (${megabytes(received)} of ${megabytes(total)})`
+          : `${megabytes(received)}`;
+        stream.write(`\r  ${text}  `);
+        open = true;
+        if (done) close();
+      };
+    }
+  };
+}
+
+async function download(url, destination, onProgress = () => {}, fetcher = fetch) {
   const response = await fetcher(url, {
     signal: AbortSignal.timeout(300_000),
     headers: { 'User-Agent': `track-tray/${version}` }
   });
   if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(destination, { flags: 'wx' }));
+  const total = Number(response.headers.get('content-length')) || 0;
+  let received = 0;
+  onProgress(0, total);
+  await pipeline(Readable.fromWeb(response.body), async function* (source) {
+    for await (const chunk of source) {
+      received += chunk.length;
+      onProgress(received, total);
+      yield chunk;
+    }
+  }, createWriteStream(destination, { flags: 'wx' }));
 }
 
 async function verify(archive, checksumFile, asset) {
@@ -72,7 +126,8 @@ async function ensureInstalled({
   packageVersion = version,
   downloadFile = download,
   extractArchive = extract,
-  launcher = path.join(__dirname, 'cli.cjs')
+  launcher = path.join(__dirname, 'cli.cjs'),
+  report = silent
 } = {}) {
   if (!localAppData) throw new Error('LOCALAPPDATA is not set.');
   if (!/^\d+\.\d+\.\d+$/.test(packageVersion)) throw new Error('Expected a stable three-part package version.');
@@ -90,8 +145,10 @@ async function ensureInstalled({
       const checksum = `${archive}.sha256`;
       const url = `${releases}/v${packageVersion}/${asset}`;
       await downloadFile(`${url}.sha256`, checksum);
-      await downloadFile(url, archive);
+      await downloadFile(url, archive, report.download(`Downloading Track v${packageVersion}`));
+      report.status('Verifying SHA-256 checksum...');
       await verify(archive, checksum, asset);
+      report.status('Extracting...');
       const unpacked = path.join(stage, 'unpacked');
       await extractArchive(archive, unpacked);
       const publish = path.join(unpacked, `Track-${packageVersion}-win-x64`, 'publish');
@@ -124,14 +181,51 @@ async function ensureInstalled({
   return executable;
 }
 
-async function launch(args) {
-  assertPlatform();
-  const executable = await ensureInstalled();
-  await new Promise((resolve, reject) => {
+// Mirrors InstanceMutexName() in src/Track.App/App.xaml.cs.
+function instanceMutexName(instance = process.env.TRACK_INSTANCE) {
+  if (!instance) return mutexName;
+  return `${mutexName}.${createHash('sha256').update(instance, 'utf8').digest('hex').toUpperCase().slice(0, 16)}`;
+}
+
+// Best effort: if the check itself fails, start Track anyway; a second copy exits on its own.
+async function isRunning(name = instanceMutexName()) {
+  try {
+    const { stdout } = await promisify(execFile)('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      "$m = $null; if ([System.Threading.Mutex]::TryOpenExisting($env:TRACK_MUTEX, [ref]$m)) { $m.Dispose(); 'running' } else { 'stopped' }"
+    ], { windowsHide: true, env: { ...process.env, TRACK_MUTEX: name } });
+    return stdout.trim() === 'running';
+  } catch {
+    return false;
+  }
+}
+
+function start(executable, args) {
+  return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { detached: true, stdio: 'ignore', windowsHide: true });
     child.once('error', reject);
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
 
-module.exports = { assertPlatform, download, verify, extract, ensureInstalled, launch };
+async function launch(args, {
+  report = createReporter(),
+  install = ensureInstalled,
+  running = isRunning,
+  startTrack = start,
+  packageVersion = version
+} = {}) {
+  assertPlatform();
+  const executable = await install({ report });
+  // Arguments select developer modes (such as icon rendering) that run beside the tray app.
+  if (args.length === 0 && await running()) {
+    report.status(`Track is already running ${trayHint}.`);
+    return;
+  }
+  await startTrack(executable, args);
+  report.status(`Track v${packageVersion} is running ${trayHint}.`);
+}
+
+module.exports = {
+  assertPlatform, createReporter, download, verify, extract, ensureInstalled, instanceMutexName, isRunning, launch
+};
